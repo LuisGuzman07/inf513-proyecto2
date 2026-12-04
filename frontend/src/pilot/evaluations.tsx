@@ -670,6 +670,15 @@ export function isMcClellandName(name?: string): boolean {
   return lower.includes('mcclelland') || lower.includes('logro y liderazgo');
 }
 
+export function isMemoryTestName(name?: string): boolean {
+  if (!name) return false;
+  const lower = name.toLowerCase();
+  return (
+    lower.includes('observación y memoria') ||
+    lower.includes('observacion y memoria')
+  );
+}
+
 export function McClellandResultsView({
   assignment,
   result,
@@ -837,28 +846,6 @@ export function McClellandResultsView({
               </span>
             )}
           </Typography.Paragraph>
-        </div>
-
-        <div className="mcclelland-dimensions-grid">
-          {barItems.map((bar) => (
-            <div
-              key={bar.key}
-              className={
-                'mcclelland-dimension-card ' +
-                (bar.isDominant ? 'mcclelland-dimension-card--dominant' : '')
-              }
-            >
-              <Typography.Title level={5} style={{ marginTop: 0 }}>
-                {bar.data.name}
-              </Typography.Title>
-              <Tag color={bar.isDominant ? 'green' : 'default'} style={{ marginBottom: 8 }}>
-                Puntaje: {bar.data.score} / {bar.data.max} pts
-              </Tag>
-              <Typography.Paragraph type="secondary" style={{ fontSize: 13, marginBottom: 0 }}>
-                {bar.data.description}
-              </Typography.Paragraph>
-            </div>
-          ))}
         </div>
       </div>
 
@@ -1065,9 +1052,48 @@ export function EvaluationPage() {
 function EvaluationRunner({ initial }: { initial: EvaluationAssignment }) {
   const { session } = usePilotSession();
   const [data, setData] = useState(initial);
-  const [index, setIndex] = useState(0);
+  const isMemoryTest = isMemoryTestName(data.instrument.name);
+  const memoryStorageKey = `eval_memory_started_${data.id}`;
+  const [memoryStarted, setMemoryStarted] = useState<boolean>(() => {
+    if (!isMemoryTestName(initial.instrument.name)) return true;
+    if (initial.status === 'submitted') return true;
+    const hasServerAnswer = Object.values(initial.answers).some((a) =>
+      isAnswered(a)
+    );
+    if (hasServerAnswer) return true;
+    return localStorage.getItem(`eval_memory_started_${initial.id}`) === '1';
+  });
+  const [index, setIndex] = useState(() => {
+    if (
+      isMemoryTestName(initial.instrument.name) &&
+      initial.status !== 'submitted' &&
+      initial.exercises.length > 0
+    ) {
+      const firstPending = initial.exercises.findIndex(
+        (ex) => !isAnswered(initial.answers[ex.id] ?? null)
+      );
+      return firstPending >= 0 ? firstPending : initial.exercises.length - 1;
+    }
+    return 0;
+  });
   const [choice, setChoice] = useState<ExerciseAnswer | null>(
-    initial.answers[initial.exercises[0]?.id] ?? null
+    () =>
+      initial.answers[
+        initial.exercises[
+          isMemoryTestName(initial.instrument.name) &&
+          initial.status !== 'submitted' &&
+          initial.exercises.length > 0
+            ? (() => {
+                const firstPending = initial.exercises.findIndex(
+                  (ex) => !isAnswered(initial.answers[ex.id] ?? null)
+                );
+                return firstPending >= 0
+                  ? firstPending
+                  : initial.exercises.length - 1;
+              })()
+            : 0
+        ]?.id
+      ] ?? null
   );
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
@@ -1112,6 +1138,7 @@ function EvaluationRunner({ initial }: { initial: EvaluationAssignment }) {
   useEffect(() => {
     if (data.status === 'submitted') {
       localStorage.removeItem(storageKey);
+      localStorage.removeItem(memoryStorageKey);
       return;
     }
 
@@ -1162,6 +1189,7 @@ function EvaluationRunner({ initial }: { initial: EvaluationAssignment }) {
       setData(submitted);
       setSubmitOpen(false);
       localStorage.removeItem(storageKey);
+      localStorage.removeItem(memoryStorageKey);
       unsaved.current = false;
       session.client.setQueryData(session.key('evaluation', data.id), submitted);
       void session.client.invalidateQueries({
@@ -1282,6 +1310,7 @@ function EvaluationRunner({ initial }: { initial: EvaluationAssignment }) {
       setData(submitted);
       setSubmitOpen(false);
       localStorage.removeItem(storageKey);
+      localStorage.removeItem(memoryStorageKey);
       unsaved.current = false;
       session.client.setQueryData(
         session.key('evaluation', data.id),
@@ -1477,11 +1506,13 @@ function EvaluationRunner({ initial }: { initial: EvaluationAssignment }) {
         />
       ) : null}
       <Collapse
-        defaultActiveKey={['instructions']}
+        defaultActiveKey={isMemoryTest ? [] : ['instructions']}
         items={[
           {
             key: 'instructions',
-            label: 'Instrucciones y ejemplo no puntuable',
+            label: isMemoryTest
+              ? 'Instrucciones'
+              : 'Instrucciones y ejemplo no puntuable',
             children: (
               <>
                 <p className="pilot-evaluations-copy">
@@ -1489,7 +1520,9 @@ function EvaluationRunner({ initial }: { initial: EvaluationAssignment }) {
                     ? 'Leé las instrucciones y el ejemplo antes de responder. En cada ejercicio registrá un valor de 0 a 6 en cada mitad de la ficha: cero es una respuesta válida y «Sin responder» deja la mitad vacía. Ninguna mitad viene completada. Podés guardar y revisar tus respuestas antes del envío definitivo. Al cambiar de ejercicio se guardan primero tus cambios; si falla el guardado, tus cifras permanecen en el ejercicio actual.'
                     : data.answer_type === 'single_choice_unscored'
                       ? 'Leé las instrucciones antes de responder. Cada pregunta admite una de las tres alternativas o quedar sin responder; ninguna opción viene preseleccionada. Esta versión no tiene calificación automática: el sistema conserva lo que respondas y no calcula aciertos ni errores. Al cambiar de pregunta se guardan primero tus cambios; si falla el guardado, tu elección permanece en la pregunta actual.'
-                      : 'Leé las instrucciones y el ejemplo antes de responder. Elegí una alternativa por ejercicio; ninguna viene seleccionada. Podés guardar y revisar tus respuestas antes del envío definitivo. Al cambiar de ejercicio se guardan primero tus cambios; si falla el guardado, tu elección permanece en el ejercicio actual.'}
+                      : isMemoryTest
+                        ? 'Respondé cada pregunta basándote en lo que memorizaste de la imagen inicial. No podés volver atrás ni volver a consultar la imagen.'
+                        : 'Leé las instrucciones y el ejemplo antes de responder. Elegí una alternativa por ejercicio; ninguna viene seleccionada. Podés guardar y revisar tus respuestas antes del envío definitivo. Al cambiar de ejercicio se guardan primero tus cambios; si falla el guardado, tu elección permanece en el ejercicio actual.'}
                 </p>
                 <Typography.Paragraph className="pilot-evaluations-copy">
                   {data.instructions}
@@ -1497,7 +1530,7 @@ function EvaluationRunner({ initial }: { initial: EvaluationAssignment }) {
                 <Typography.Paragraph className="pilot-evaluations-copy">
                   {data.example_text}
                 </Typography.Paragraph>
-                {data.example_image_url ? (
+                {!isMemoryTest && data.example_image_url ? (
                   <PrivateEvaluationImage
                     url={data.example_image_url}
                     label="Ejemplo no puntuable"
@@ -1526,10 +1559,41 @@ function EvaluationRunner({ initial }: { initial: EvaluationAssignment }) {
           },
         ]}
       />
-      <p>
-        {data.answered_count} de {data.instrument.exercise_count} respuestas
-        guardadas · {data.unanswered_count} ausentes
-      </p>
+      {isMemoryTest && !memoryStarted ? (
+        <Card style={{ marginTop: 16 }}>
+          <Alert
+            type="warning"
+            showIcon
+            title="Fase de observación y memorización"
+            description="Observá la imagen con atención antes de empezar. Al presionar «Comenzar preguntas», la imagen se ocultará de forma definitiva y no podrás volver atrás entre preguntas."
+            style={{ marginBottom: 16 }}
+          />
+          {data.example_image_url ? (
+            <div style={{ marginBottom: 16 }}>
+              <PrivateEvaluationImage
+                url={data.example_image_url}
+                label="Imagen a memorizar"
+              />
+            </div>
+          ) : null}
+          <Button
+            type="primary"
+            size="large"
+            onClick={() => {
+              localStorage.setItem(memoryStorageKey, '1');
+              focusRequested.current = true;
+              setMemoryStarted(true);
+            }}
+          >
+            Comenzar preguntas
+          </Button>
+        </Card>
+      ) : (
+        <>
+          <p>
+            {data.answered_count} de {data.instrument.exercise_count} respuestas
+            guardadas · {data.unanswered_count} ausentes
+          </p>
       {data.partial_count > 0 ? (
         <p className="pilot-evaluations-partial" role="status">
           {data.partial_count} con una sola mitad registrada: no cuentan como
@@ -1599,9 +1663,15 @@ function EvaluationRunner({ initial }: { initial: EvaluationAssignment }) {
                         ? 'Respuesta guardada en el servidor'
                         : 'Respuesta pendiente'
                   }
-                  disabled={busy || submitOpen}
+                  disabled={
+                    busy ||
+                    submitOpen ||
+                    (isMemoryTest && itemIndex < index)
+                  }
                   onClick={() => {
-                    if (itemIndex !== index) void saveAndGo(itemIndex);
+                    if (itemIndex !== index && (!isMemoryTest || itemIndex > index)) {
+                      void saveAndGo(itemIndex);
+                    }
                   }}
                 >
                   {item.number}
@@ -1652,7 +1722,7 @@ function EvaluationRunner({ initial }: { initial: EvaluationAssignment }) {
               {exercise.text ? (
                 <p className="pilot-evaluations-stem">{exercise.text}</p>
               ) : null}
-              {exercise.image_url ? (
+              {!isMemoryTest && exercise.image_url ? (
                 <PrivateEvaluationImage
                   key={exercise.image_url}
                   url={exercise.image_url}
@@ -1751,12 +1821,14 @@ function EvaluationRunner({ initial }: { initial: EvaluationAssignment }) {
                 </span>
               </Flex>
               <Flex className="pilot-evaluations-actions" gap={12} wrap>
-                <Button
-                  disabled={busy || submitOpen || index === 0}
-                  onClick={() => void saveAndGo(index - 1)}
-                >
-                  Anterior
-                </Button>
+                {!isMemoryTest ? (
+                  <Button
+                    disabled={busy || submitOpen || index === 0}
+                    onClick={() => void saveAndGo(index - 1)}
+                  >
+                    Anterior
+                  </Button>
+                ) : null}
                 <Button
                   disabled={
                     busy || submitOpen || index === data.exercises.length - 1
@@ -1777,6 +1849,8 @@ function EvaluationRunner({ initial }: { initial: EvaluationAssignment }) {
           </Button>
         </div>
       </div>
+        </>
+      )}
       <Modal
         open={submitOpen}
         focusable={{ focusTriggerAfterClose: false }}
@@ -1812,7 +1886,7 @@ function EvaluationRunner({ initial }: { initial: EvaluationAssignment }) {
           Versión aplicada: {data.instrument.version_label}. Después del envío
           no podrás cambiar las respuestas.
         </p>
-        {data.unanswered_count > 0 ? (
+        {data.unanswered_count > 0 && !isMemoryTest ? (
           <nav
             aria-label="Revisar ejercicios pendientes"
             className="pilot-evaluations-summary"

@@ -294,11 +294,13 @@ export type AnonymousCandidate = {
 
 export type AnonymousCandidateDetail = AnonymousCandidate & {
   is_staff_view?: boolean;
+  photo_url?: string | null;
   email?: string | null;
   phone?: string | null;
   national_id?: string | null;
   university_registration?: string | null;
   birth_date?: string | null;
+  age?: number | null;
   sex?: string | null;
   reviewed_ppa?: string | null;
   relatives_in_company?: string;

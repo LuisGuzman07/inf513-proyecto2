@@ -19,7 +19,8 @@ class TestPackageImport extends Command
     protected $signature = 'test:package-import 
                             {path? : Ruta al directorio del paquete o archivo .zip}
                             {--all : Importar todos los paquetes encontrados en Import_test}
-                            {--force : Sobrescribir si ya existe la misma versión}';
+                            {--force : Sobrescribir si ya existe la misma versión}
+                            {--sync-assets : Sincronizar imágenes y rutas en versiones existentes (incluso con asignaciones activas)}';
 
     protected $description = 'Importa uno o todos los paquetes de pruebas psicométricas y de aptitud desde carpetas o archivos .zip a la base de datos de la plataforma.';
 
@@ -234,6 +235,10 @@ class TestPackageImport extends Command
             ->first();
 
         if ($existing) {
+            if ($this->option('sync-assets')) {
+                return $this->syncExistingAssets($existing, $pkg, $items, $filesToStore, $hashes, $manifest, $manifestSha256);
+            }
+
             if (! $this->option('force')) {
                 $this->info("-> El test ya se encuentra registrado: '{$name}' (ID: {$existing->id}). Omitiendo. (Usa --force para sobrescribir)");
                 return self::SUCCESS;
@@ -389,6 +394,90 @@ class TestPackageImport extends Command
         } catch (Throwable $e) {
             $disk->deleteDirectory($prefix);
             $this->error("Error importando {$name}: " . $e->getMessage());
+            return self::FAILURE;
+        }
+    }
+
+    protected function syncExistingAssets(
+        InstrumentVersion $existing,
+        array $pkg,
+        array $items,
+        array $filesToStore,
+        array $hashes,
+        array $manifest,
+        string $manifestSha256
+    ): int {
+        $disk = Storage::disk('instrument_private');
+        $prefix = $existing->storage_prefix ?: ('packages/' . (string) Str::uuid());
+
+        try {
+            DB::transaction(function () use (
+                $disk, $prefix, $existing, $pkg, $items, $filesToStore, $hashes, $manifest, $manifestSha256
+            ) {
+                foreach ($filesToStore as $relPath => $bytes) {
+                    $disk->put("{$prefix}/{$relPath}", $bytes, ['visibility' => 'private']);
+                }
+
+                $exampleImagePath = null;
+                if (! empty($pkg['example_image']) && isset($filesToStore[$pkg['example_image']])) {
+                    $exampleImagePath = "{$prefix}/" . $pkg['example_image'];
+                }
+
+                InstrumentVersion::withoutEvents(function () use (
+                    $existing, $prefix, $exampleImagePath, $hashes, $manifest, $manifestSha256
+                ) {
+                    $existing->update([
+                        'storage_prefix' => $prefix,
+                        'example_image_path' => $exampleImagePath,
+                        'source_file_hashes' => $hashes,
+                        'manifest' => $manifest,
+                        'manifest_sha256' => $manifestSha256,
+                    ]);
+                });
+
+                $isTwoHalves = ($existing->answer_type === InstrumentVersion::TWO_HALVES);
+
+                foreach ($items as $item) {
+                    $number = (int) ($item['number'] ?? 1);
+                    $sourceId = $item['source_id'] ?? ('item-' . sprintf('%02d', $number));
+                    $exercise = $existing->exercises()
+                        ->where('source_id', $sourceId)
+                        ->orWhere(function ($q) use ($existing, $number) {
+                            $q->where('instrument_version_id', $existing->id)->where('number', $number);
+                        })
+                        ->first();
+
+                    if (! $exercise) {
+                        continue;
+                    }
+
+                    $itemImage = $item['image'] ?? null;
+                    $imagePath = null;
+                    $imageSha256 = null;
+                    if ($itemImage && isset($filesToStore[$itemImage])) {
+                        $imagePath = "{$prefix}/{$itemImage}";
+                        $imageSha256 = $hashes[$itemImage] ?? null;
+                    }
+
+                    InstrumentExercise::withoutEvents(function () use (
+                        $exercise, $imagePath, $imageSha256, $isTwoHalves
+                    ) {
+                        $exercise->update([
+                            'image_path' => $imagePath,
+                            'original_path' => $imagePath,
+                            'reconstruction_path' => $isTwoHalves ? $imagePath : null,
+                            'image_sha256' => $imageSha256,
+                            'original_sha256' => $imageSha256,
+                            'reconstruction_sha256' => $isTwoHalves ? $imageSha256 : null,
+                        ]);
+                    });
+                }
+            });
+
+            $this->info("✔ ¡Recursos sincronizados para '{$existing->name}' (ID: {$existing->id})!");
+            return self::SUCCESS;
+        } catch (Throwable $e) {
+            $this->error("Error sincronizando '{$existing->name}': " . $e->getMessage());
             return self::FAILURE;
         }
     }

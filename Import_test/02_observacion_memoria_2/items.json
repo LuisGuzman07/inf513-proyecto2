@@ -10,7 +10,6 @@
       "D": "archivador",
       "E": "vaso de agua"
     },
-    "image": "assets/escena_2.jpg",
     "correct_option": "E",
     "explanation": "Plantilla: E o también A."
   },
@@ -25,7 +24,6 @@
       "D": "está vacía",
       "E": "está hacinada de papeles"
     },
-    "image": "assets/escena_2.jpg",
     "correct_option": "A"
   },
   {
@@ -39,7 +37,6 @@
       "D": "el hombre que está de pie sostiene un trapo",
       "E": "hay una máquina sumadora sobre la mesa"
     },
-    "image": "assets/escena_2.jpg",
     "correct_option": "D"
   },
   {
@@ -53,7 +50,6 @@
       "D": "lleva corbata de lazo",
       "E": "lleva camisa de mangas largas"
     },
-    "image": "assets/escena_2.jpg",
     "correct_option": "D"
   },
   {
@@ -67,7 +63,6 @@
       "D": "un pisapapeles",
       "E": "un dispositivo de cinta adhesiva"
     },
-    "image": "assets/escena_2.jpg",
     "correct_option": "A"
   },
   {
@@ -81,7 +76,6 @@
       "D": "cinco",
       "E": "seis"
     },
-    "image": "assets/escena_2.jpg",
     "correct_option": "C"
   }
 ]

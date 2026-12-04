@@ -125,7 +125,7 @@ class FacultyTestAssignment
 
         // Chequear áreas ya cubiertas
         $hasIntelligence = false;
-        $hasSoftSkills = false;
+        $hasSoftSkills = in_array(self::SOFT_SKILLS, $existingNames, true);
         $hasPersonality = false;
         $professionalAssignedCount = 0;
 
@@ -137,8 +137,6 @@ class FacultyTestAssignment
             $area = EvaluationData::classifyArea($inst);
             if ($area === 'inteligencia') {
                 $hasIntelligence = true;
-            } elseif ($area === 'habilidades_blandas') {
-                $hasSoftSkills = true;
             } elseif ($area === 'personalidad') {
                 $hasPersonality = true;
             } elseif ($area === 'habilidades_profesionales') {

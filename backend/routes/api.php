@@ -41,6 +41,7 @@ Route::post('/servicios/solicitudes', [ServiceRequestController::class, 'store']
 Route::post('/servicios/consulta', [ServiceRequestController::class, 'consult'])->middleware([RequirePilotSpaSession::class, 'throttle:5,1']);
 Route::get('/banco-candidatos', [CandidatePoolController::class, 'index'])->middleware(['throttle:60,1']);
 Route::get('/banco-candidatos/{candidateCode}', [CandidatePoolController::class, 'show'])->middleware(['throttle:60,1']);
+Route::get('/banco-candidatos/{candidateCode}/foto', [CandidatePoolController::class, 'photo'])->middleware(['throttle:60,1']);
 Route::middleware([RequirePilotSpaSession::class, 'auth:sanctum', EnsurePilotEnabled::class])->group(function () {
     Route::get('/auth/me', [AuthController::class, 'me']);
     Route::get('/preferencias-ui', [UiPreferenceController::class, 'show']);
@@ -107,6 +108,7 @@ Route::middleware([RequirePilotSpaSession::class, 'auth:sanctum', EnsurePilotEna
     Route::post('/talento/evaluaciones/{assignment}/enviar', [EvaluationController::class, 'submit'])->whereUuid('assignment');
     Route::get('/personal/banco-candidatos', [CandidatePoolController::class, 'index']);
     Route::get('/personal/banco-candidatos/{candidateCode}', [CandidatePoolController::class, 'show']);
+    Route::get('/personal/banco-candidatos/{candidateCode}/foto', [CandidatePoolController::class, 'photo']);
 
     Route::middleware('permission:servicios.gestionar,admin.usuarios.gestionar')->group(function () {
         Route::get('/personal/empresas', [AdminCompanyController::class, 'index']);

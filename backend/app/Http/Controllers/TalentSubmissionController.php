@@ -6,6 +6,7 @@ use App\Http\Resources\RegistrationResource;
 use App\Models\Person;
 use App\Models\RegistrationDocument;
 use App\Models\TalentRegistration;
+use App\Support\FacultyTestAssignment;
 use App\Support\TalentWorkflow;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -139,6 +140,7 @@ class TalentSubmissionController extends Controller
             $registration->status = 'submitted';
             $registration->submitted_at = now();
             TalentWorkflow::event($registration, $request->user()->id, 'submitted', ['status' => ['before' => $before, 'after' => 'submitted']]);
+            FacultyTestAssignment::assignDefaultTestsForRegistration($registration);
 
             return $registration;
         });

@@ -2,10 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\RegistrationDocument;
 use App\Models\TalentRegistration;
 use App\Support\EvaluationData;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class CandidatePoolController extends Controller
 {
@@ -134,6 +137,7 @@ class CandidatePoolController extends Controller
             'person',
             'curriculum',
             'academicReviews',
+            'documents',
             'evaluations.instrumentVersion.exercises',
         ])
             ->where('candidate_code', $candidateCode)
@@ -175,6 +179,8 @@ class CandidatePoolController extends Controller
                     $rawResult = EvaluationData::calculate16FpScore($instrument, $ev->answers);
                 } elseif (EvaluationData::isSoftSkills($instrument)) {
                     $rawResult = EvaluationData::calculateSoftSkillsScore($instrument, $ev->answers);
+                } elseif ($instrument->scoring_enabled) {
+                    $rawResult = EvaluationData::calculatePercentageScore($instrument, $ev->answers);
                 }
             }
 
@@ -196,18 +202,24 @@ class CandidatePoolController extends Controller
         });
 
         $academicReview = $registration->academicReviews->firstWhere('vigente', true);
+        $photoDoc = $registration->documents
+            ->where('type', 'fotografia')
+            ->sortByDesc('version')
+            ->first();
 
         return response()->json([
             'data' => [
                 'candidate_code' => $registration->candidate_code,
                 'is_staff_view' => $isStaff,
+                'photo_url' => $photoDoc ? "/api/banco-candidatos/{$registration->candidate_code}/foto" : null,
                 // Private personal data ONLY for staff:
                 'full_name' => $isStaff ? ($person?->full_name ?? $registration->holderUser?->name) : null,
                 'email' => $isStaff ? ($person?->contact_email ?? $registration->holderUser?->email) : null,
                 'phone' => $isStaff ? $person?->contact_phone : null,
                 'university_registration' => $isStaff ? $person?->university_registration : null,
                 'birth_date' => $isStaff ? $person?->birth_date?->format('Y-m-d') : null,
-                'sex' => $isStaff ? $person?->sex : null,
+                'age' => $person?->birth_date ? $person->birth_date->age : null,
+                'sex' => $person?->sex,
                 // PPA strictly omitted for external/public view:
                 'declared_ppa' => $isStaff ? $registration->declared_ppa : null,
                 'reviewed_ppa' => $isStaff ? $academicReview?->reviewed_ppa : null,
@@ -237,6 +249,28 @@ class CandidatePoolController extends Controller
                 'submitted_at' => $registration->submitted_at?->toISOString(),
                 'updated_at' => $registration->updated_at->toISOString(),
             ],
+        ]);
+    }
+
+    /**
+     * Sirve la fotografía más reciente del postulante (visible para público y staff).
+     */
+    public function photo(string $candidateCode): StreamedResponse
+    {
+        $registration = TalentRegistration::where('candidate_code', $candidateCode)->firstOrFail();
+
+        $document = RegistrationDocument::where('registration_id', $registration->id)
+            ->where('type', 'fotografia')
+            ->orderByDesc('version')
+            ->firstOrFail();
+
+        $disk = Storage::disk('talent_private');
+        abort_unless($disk->exists($document->path), 404);
+
+        return $disk->response($document->path, null, [
+            'Content-Type' => $document->mime ?: 'image/jpeg',
+            'Cache-Control' => 'private, max-age=300',
+            'X-Content-Type-Options' => 'nosniff',
         ]);
     }
 }

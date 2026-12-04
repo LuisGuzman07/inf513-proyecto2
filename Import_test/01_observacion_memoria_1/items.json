@@ -10,7 +10,6 @@
       "D": "un cenicero",
       "E": "un azucarero"
     },
-    "image": "assets/escena_1.jpg",
     "correct_option": "D",
     "explanation": "Respuesta marcada en plantilla: D (o también A)."
   },
@@ -25,7 +24,6 @@
       "D": "mirando a su padre",
       "E": "comiendo una manzana"
     },
-    "image": "assets/escena_1.jpg",
     "correct_option": "B"
   },
   {
@@ -39,7 +37,6 @@
       "D": "un reloj",
       "E": "una radio"
     },
-    "image": "assets/escena_1.jpg",
     "correct_option": "A"
   },
   {
@@ -53,7 +50,6 @@
       "D": "leyendo el periódico",
       "E": "con su hijo en el regazo"
     },
-    "image": "assets/escena_1.jpg",
     "correct_option": "B"
   },
   {
@@ -67,7 +63,6 @@
       "D": "de miedo",
       "E": "aburrido"
     },
-    "image": "assets/escena_1.jpg",
     "correct_option": "C"
   },
   {
@@ -81,7 +76,6 @@
       "D": "hay dos niñas y dos niños",
       "E": "hay dos niños y tres niñas"
     },
-    "image": "assets/escena_1.jpg",
     "correct_option": "D"
   }
 ]

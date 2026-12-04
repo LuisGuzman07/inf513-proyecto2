@@ -59,6 +59,7 @@
 /resources/
 /sources/
 /private/
+/TEMPORAL/
 /docs/private/
 /docs/verification-captures/**/private*/
 /docs/verification-captures/**/habil*.png
