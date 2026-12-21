@@ -2,9 +2,12 @@ name: Deploy a Tecnoweb (INF513 - Grupo 24SA)
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency: proyecto2-tecnoweb
 
 jobs:
   build-and-deploy:
@@ -13,6 +16,8 @@ jobs:
     steps:
       - name: Checkout del repositorio
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Configurar PHP 8.4
         uses: shivammathur/setup-php@v2
@@ -34,7 +39,7 @@ jobs:
       - name: Configurar pnpm 9.15.4
         uses: pnpm/action-setup@v4
         with:
-          version: 9.15.4
+          package_json_file: frontend/package.json
 
       - name: Configurar Node.js 22
         uses: actions/setup-node@v4
@@ -52,128 +57,175 @@ jobs:
           pnpm test:run
           pnpm build
 
-      - name: Preparar llave SSH
-        run: |
-          mkdir -p ~/.ssh
-          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          ssh-keyscan -H "${{ secrets.SSH_HOST }}" >> ~/.ssh/known_hosts
-
-      - name: Subir Backend, Docs, Import_test y Frontend compilado por rsync
-        run: |
-          ssh -i ~/.ssh/id_ed25519 "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" \
-            "mkdir -p ~/app/backend ~/app/docs/data ~/app/Import_test ~/app/backend/storage/framework/{cache,sessions,views} ~/app/backend/storage/logs ~/app/backend/bootstrap/cache"
-
-          rsync -az --delete \
-            --exclude='.env' \
-            --exclude='storage/' \
-            --exclude='bootstrap/cache/*.php' \
-            -e "ssh -i ~/.ssh/id_ed25519" \
-            backend/ "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:~/app/backend/"
-
-          rsync -az --delete \
-            -e "ssh -i ~/.ssh/id_ed25519" \
-            docs/data/ "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:~/app/docs/data/"
-
-          rsync -az --delete \
-            -e "ssh -i ~/.ssh/id_ed25519" \
-            Import_test/ "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:~/app/Import_test/"
-
-          ssh -i ~/.ssh/id_ed25519 "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" "mkdir -p ~/proyecto2 && rm -rf ~/proyecto2/assets"
-
-          rsync -az \
-            -e "ssh -i ~/.ssh/id_ed25519" \
-            frontend/dist/ "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:~/proyecto2/"
-
-      - name: Generar .env de producción y subirlo por SCP
+      - name: Validar y desplegar proyecto2 en Tecnoweb
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        shell: bash
         env:
+          HOST: ${{ secrets.SSH_HOST }}
+          LOGIN: ${{ secrets.SSH_USER }}
+          KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           APP_KEY: ${{ secrets.APP_KEY }}
-          DB_DATABASE: ${{ secrets.DB_DATABASE }}
           DB_USERNAME: ${{ secrets.DB_USERNAME }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_DATABASE: ${{ secrets.DB_DATABASE }}
           STRIPE_KEY: ${{ secrets.STRIPE_KEY }}
           STRIPE_SECRET: ${{ secrets.STRIPE_SECRET }}
           STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          STRIPE_CURRENCY: ${{ secrets.STRIPE_CURRENCY }}
+          KNOWN: ${{ vars.SSH_KNOWN_HOSTS }}
         run: |
-          cat > /tmp/backend.env << EOF
+          set -euo pipefail
+          umask 077
+          : "${HOST:?Falta SSH_HOST}" "${LOGIN:?Falta SSH_USER}" "${KEY:?Falta SSH_PRIVATE_KEY}"
+          # Clave pública del servidor guardada en known_hosts del equipo de desarrollo.
+          # Para otro host o una rotación verificada, usar la variable SSH_KNOWN_HOSTS.
+          if [[ -z "$KNOWN" ]]; then
+            KNOWN='www.tecnoweb.org.bo ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFEatOcP0GaWht5FwwlpIrN1fZ7ERc4LIn7+bshsxjuN'
+          fi
+          [[ "$DB_DATABASE" == db_grupo24sa ]] || { echo "::error::Revisar DB_DATABASE"; exit 1; }
+          envfile=$(mktemp)
+          trap 'rm -f "$envfile"' EXIT
+          php > "$envfile" <<'PHP'
+          <?php
+          require 'backend/vendor/autoload.php';
+          echo <<<'ENV'
           APP_NAME="Grupo 24SA"
           APP_ENV=production
-          APP_KEY=${APP_KEY}
           APP_DEBUG=false
           APP_URL=https://www.tecnoweb.org.bo/inf513/grupo24sa/proyecto2
           APP_LOCALE=es
-          APP_FALLBACK_LOCALE=en
-
+          LOG_CHANNEL=single
+          LOG_LEVEL=warning
           DB_CONNECTION=pgsql
           DB_HOST=127.0.0.1
           DB_PORT=5432
-          DB_DATABASE=${DB_DATABASE}
-          DB_USERNAME=${DB_USERNAME}
-          DB_PASSWORD=${DB_PASSWORD}
+          DB_SCHEMA=banco_talentos_web
           DB_SSLMODE=prefer
-
           SESSION_DRIVER=file
-          SESSION_LIFETIME=120
+          SESSION_COOKIE=grupo24sa_proyecto2_session
           SESSION_PATH=/inf513/grupo24sa/proyecto2
+          SESSION_SECURE_COOKIE=true
           FILESYSTEM_DISK=local
           QUEUE_CONNECTION=sync
           CACHE_STORE=file
-
           FRONTEND_URL=https://www.tecnoweb.org.bo/inf513/grupo24sa/proyecto2
           SANCTUM_STATEFUL_DOMAINS=www.tecnoweb.org.bo
-
-          STRIPE_KEY=${STRIPE_KEY}
-          STRIPE_SECRET=${STRIPE_SECRET}
-          STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}
-          STRIPE_CURRENCY=bob
-          EOF
-          scp -i ~/.ssh/id_ed25519 /tmp/backend.env "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:~/app/backend/.env"
-          rm -f /tmp/backend.env
-
-      - name: Configurar .htaccess, permisos y base de datos en el servidor
-        run: |
-          ssh -i ~/.ssh/id_ed25519 "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" bash -s << 'REMOTE'
-          set -e
-
-          chmod 600 ~/app/backend/.env
-
-          ln -sfn ~/app ~/proyecto2/app
-
-          # Limpiar publicación anterior en la raíz ~/ si existía
-          rm -rf ~/assets ~/showcase
-          rm -f ~/.htaccess ~/index.html ~/uagrm-logo.jpg ~/uagrm-banner.png ~/adm-empresas-logo.jpg ~/adm-empresas-edificio.jpg
-
-          cat > ~/proyecto2/.htaccess << 'HTACCESS'
-          <IfModule mod_rewrite.c>
-              RewriteEngine On
-              RewriteBase /inf513/grupo24sa/proyecto2/
-
-              # Pasar Authorization header a PHP-FPM
-              RewriteCond %{HTTP:Authorization} .
-              RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
-
-              # Rutas de API y Sanctum hacia Laravel
-              RewriteRule ^(api|sanctum)(/.*)?$ app/backend/public/index.php [L,QSA]
-
-              # Archivos estáticos del frontend
-              RewriteCond %{REQUEST_FILENAME} -f [OR]
-              RewriteCond %{REQUEST_FILENAME} -d
-              RewriteRule ^ - [L]
-
-              # SPA React fallback
-              RewriteRule ^ index.html [L]
-          </IfModule>
-          HTACCESS
-
-          chmod -R 777 ~/app/backend/storage ~/app/backend/bootstrap/cache 2>/dev/null || true
-
-          cd ~/app/backend
-          php artisan storage:link || true
+          MAIL_MAILER=log
+          ENV;
+          echo PHP_EOL;
+          foreach (['APP_KEY', 'DB_USERNAME', 'DB_PASSWORD', 'DB_DATABASE', 'STRIPE_KEY', 'STRIPE_SECRET', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_CURRENCY'] as $key) {
+              $value = (string) getenv($key);
+              if ($key === 'STRIPE_CURRENCY' && $value === '') $value = 'bob';
+              if ($value === '' || strpbrk($value, "\r\n") !== false) {
+                  throw new RuntimeException("Revisar el secreto $key");
+              }
+              $line = $key.'="'.addcslashes($value, '\\"$').'"';
+              if ((Dotenv\Dotenv::parse($line)[$key] ?? null) !== $value) {
+                  throw new RuntimeException("No se pudo representar $key en dotenv");
+              }
+              echo $line, PHP_EOL;
+          }
+          PHP
+          unset APP_KEY DB_USERNAME DB_PASSWORD DB_DATABASE STRIPE_KEY STRIPE_SECRET STRIPE_WEBHOOK_SECRET STRIPE_CURRENCY
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" | tr -d '\r' > ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN" > ~/.ssh/known_hosts
+          ssh-keygen -F "$HOST" -f ~/.ssh/known_hosts >/dev/null || {
+            echo "::error::SSH_HOST requiere una entrada verificada en SSH_KNOWN_HOSTS"
+            exit 1
+          }
+          unset KEY
+          target="$LOGIN@$HOST"
+          export RSYNC_RSH='ssh -o BatchMode=yes -o StrictHostKeyChecking=yes'
+          remote() { ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$target" bash -se; }
+          probe=$(remote <<'REMOTE'
+          set -eu
+          umask 077
+          cd "$HOME"
+          for dir in proyecto2 proyecto2/interno proyecto2/interno/{backend,docs,docs/data,Import_test}; do
+              test ! -L "$dir"
+          done
+          command -v rsync >/dev/null
+          php -r 'exit(extension_loaded("pdo_pgsql") && extension_loaded("zip") ? 0 : 1);'
+          mkdir -p proyecto2/interno/backend
+          chmod 755 proyecto2 proyecto2/interno
+          cd proyecto2/interno
+          test ! -L .htaccess
+          printf '%s\n' 'Require all denied' > .htaccess
+          chmod 644 .htaccess
+          probe=$(mktemp acceso-XXXXXXXX)
+          printf 'prueba\n' > "$probe"
+          chmod 644 "$probe"
+          echo "$probe"
+          cd backend
+          mkdir -p storage/framework/{cache/data,sessions,views} storage/app/private storage/logs bootstrap/cache ../docs/data ../Import_test
+          REMOTE
+          )
+          base=https://www.tecnoweb.org.bo/inf513/grupo24sa/proyecto2
+          [[ "$probe" =~ ^acceso-[a-zA-Z0-9]{8}$ ]] || exit 1
+          status=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' "$base/interno/$probe") || status=000
+          remote <<< "unlink proyecto2/interno/$probe"
+          if [[ "$status" != 403 ]]; then
+            echo "::error::Se esperaba HTTP 403 en interno/ y se recibió $status. Se cancela la subida."
+            exit 1
+          fi
+          dir="$target:proyecto2/interno"
+          rsync -az --chmod=F600 "$envfile" "$dir/backend/.env"
+          rsync -az --exclude='/.env*' --exclude='/storage/' --exclude='/bootstrap/cache/' backend/ "$dir/backend/"
+          rsync -az docs/data/catalogo-uagrm.json "$dir/docs/data/"
+          rsync -az Import_test/ "$dir/Import_test/"
+          remote <<'REMOTE'
+          set -eu
+          umask 077
+          cd "$HOME/proyecto2/interno/backend"
           php artisan config:clear
+          php artisan route:clear
+          php artisan package:discover
+          php artisan config:cache
+          php <<'PHP'
+          <?php
+          require 'vendor/autoload.php';
+          $app = require 'bootstrap/app.php';
+          $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+          $db = $app['db']->connection();
+          $row = $db->selectOne("select current_database() as db, current_schema() as schema_name,
+              current_setting('search_path') as path,
+              has_schema_privilege(current_schema(), 'CREATE')::int as can_create");
+          if (!$app->environment('production') || config('app.debug') || !config('app.key')
+              || $row->db !== 'db_grupo24sa' || $row->schema_name !== 'banco_talentos_web'
+              || trim($row->path, '"') !== 'banco_talentos_web' || (int) $row->can_create !== 1) {
+              echo "Revisar entorno, base, esquema y permisos. Se cancela la migración.\n";
+              exit(1);
+          }
+          echo "Destino comprobado: db_grupo24sa / banco_talentos_web\n";
+          PHP
           php artisan migrate --force
           php artisan db:seed --class=RbacSeeder --force
           php artisan catalog:import
           php artisan test:package-import --all
-          php artisan config:cache
-          php artisan route:cache
+          php artisan migrate:status
+          # Retirar únicamente el enlace creado por el despliegue anterior.
+          legacy="$HOME/proyecto2/app"
+          if [[ -L "$legacy" && "$(readlink "$legacy")" == "$HOME/app" ]]; then
+              unlink "$legacy"
+          fi
           REMOTE
+          cat > frontend/dist/index.php <<'PHP'
+          <?php
+          require __DIR__.'/interno/backend/public/index.php';
+          PHP
+          cat > frontend/dist/.htaccess <<'APACHE'
+          DirectoryIndex index.html
+          RewriteEngine On
+          RewriteBase /inf513/grupo24sa/proyecto2/
+          RewriteRule ^(?:(?:interno|app|backend|vendor|storage)(?:/|$)|\.) - [F,L,NC]
+          RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+          RewriteRule ^(api|sanctum)(/.*)?$ index.php [L,QSA]
+          RewriteCond %{REQUEST_FILENAME} !-f
+          RewriteCond %{REQUEST_FILENAME} !-d
+          RewriteRule ^ index.html [L]
+          APACHE
+          rsync -az --delay-updates --chmod=D755,F644 frontend/dist/ "$target:proyecto2/"
+          curl --max-time 30 -fsS "$base/" | grep -F '/inf513/grupo24sa/proyecto2/assets/' >/dev/null
+          curl --max-time 30 -fsS "$base/api/health" |
+            jq -es 'length == 1 and .[0].status == "ok" and .[0].database == "ok"'
